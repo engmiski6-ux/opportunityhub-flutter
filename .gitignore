@@ -1,0 +1,13 @@
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+build/
+coverage/
+functions/node_modules/
+functions/lib/
+firebase-debug.log
+firebase-debug.*.log
+android/app/google-services.json
+ios/Runner/GoogleService-Info.plist

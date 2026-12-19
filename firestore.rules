@@ -1,0 +1,127 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function admin() { return signedIn() && request.auth.token.admin == true; }
+    function self(uid) { return signedIn() && request.auth.uid == uid; }
+    function hasPermission(permission) {
+      return admin() || (signedIn() &&
+        ((exists(/databases/$(database)/documents/permissions/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/permissions/$(request.auth.uid))
+            .data.get(permission, false) == true) ||
+         get(/databases/$(database)/documents/users/$(request.auth.uid))
+           .data.get('permissions', {}).get(permission, false) == true));
+    }
+
+    match /users/{uid} {
+      allow read: if self(uid) || admin();
+      allow create: if self(uid) &&
+        request.resource.data.role in ['jobSeeker', 'employer'] &&
+        !request.resource.data.keys().hasAny(['admin', 'permissions']);
+      allow update: if admin() || (self(uid) &&
+        request.resource.data.role == resource.data.role &&
+        !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['admin', 'permissions', 'disabled']));
+      allow delete: if admin();
+
+      match /saved/{opportunityId} {
+        allow read, write, delete: if self(uid);
+      }
+    }
+
+    match /profiles/{uid} {
+      allow read: if signedIn();
+      allow create, update: if self(uid) || admin();
+      allow delete: if self(uid) || admin();
+    }
+
+    match /companies/{companyId} {
+      allow read: if signedIn();
+      allow create: if signedIn() &&
+        request.resource.data.ownerId == request.auth.uid;
+      allow update, delete: if admin() ||
+        (signedIn() && resource.data.ownerId == request.auth.uid);
+    }
+
+    match /opportunities/{opportunityId} {
+      allow read: if admin() || resource.data.status == 'published' ||
+        (signedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if signedIn() &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        ((request.resource.data.type == 'job' && hasPermission('publishJobs')) ||
+         (request.resource.data.type == 'internship' && hasPermission('publishInternships')) ||
+         (request.resource.data.type == 'scholarship' && hasPermission('publishScholarships')) ||
+         (request.resource.data.type == 'onlineTraining' && hasPermission('publishOnlineTraining')));
+      allow update: if admin() ||
+        (signedIn() && resource.data.ownerId == request.auth.uid &&
+         hasPermission('editOpportunities') &&
+         request.resource.data.ownerId == resource.data.ownerId &&
+         request.resource.data.status == resource.data.status &&
+         request.resource.data.type == resource.data.type &&
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['title', 'description', 'location', 'companyName', 'updatedAt']));
+      allow delete: if admin() ||
+        (signedIn() && resource.data.ownerId == request.auth.uid &&
+         hasPermission('deleteOpportunities'));
+    }
+
+    match /applications/{applicationId} {
+      allow create: if signedIn() &&
+        request.resource.data.applicantId == request.auth.uid &&
+        request.resource.data.status == 'submitted' &&
+        exists(/databases/$(database)/documents/opportunities/$(request.resource.data.opportunityId)) &&
+        get(/databases/$(database)/documents/opportunities/$(request.resource.data.opportunityId)).data.status == 'published' &&
+        request.resource.data.ownerId ==
+          get(/databases/$(database)/documents/opportunities/$(request.resource.data.opportunityId)).data.ownerId;
+      allow read: if admin() || (signedIn() &&
+        (resource.data.applicantId == request.auth.uid ||
+         resource.data.ownerId == request.auth.uid));
+      allow update: if admin() || (signedIn() &&
+        resource.data.ownerId == request.auth.uid &&
+        hasPermission('manageApplicants') &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']));
+      allow delete: if admin() ||
+        (signedIn() && resource.data.applicantId == request.auth.uid);
+    }
+
+    match /permissions/{uid} {
+      allow read: if self(uid) || admin();
+      allow write: if false;
+    }
+
+    match /permissionHistory/{entryId} {
+      allow read: if admin();
+      allow create: if admin() &&
+        request.resource.data.actorId == request.auth.uid &&
+        request.resource.data.targetId is string;
+      allow update, delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow read, update: if signedIn() &&
+        resource.data.userId == request.auth.uid;
+      allow create, delete: if false;
+    }
+
+    match /activityLogs/{entryId} {
+      allow read: if admin();
+      allow create: if admin() &&
+        request.resource.data.actorId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /reports/{reportId} {
+      allow read: if hasPermission('viewReports');
+      allow write: if admin();
+    }
+
+    match /supportMessages/{messageId} {
+      allow create: if signedIn() &&
+        request.resource.data.userId == request.auth.uid;
+      allow read: if admin() ||
+        (signedIn() && resource.data.userId == request.auth.uid);
+      allow update, delete: if admin();
+    }
+  }
+}
